@@ -5,6 +5,7 @@ public enum ProjectionKind: String, Codable, CaseIterable, Sendable {
     case tasks
     case conversations
     case approvals
+    case approvalDetails
     case hostStatus
     case channelStatus
 }
@@ -438,7 +439,8 @@ public enum ProjectionPayload: Codable, Hashable, Sendable {
     case tasks([TaskProjection])
     case conversations(ConversationPage)
     case approvals([ApprovalNotice])
-    case hostStatus(HostCondition)
+    case approvalDetails([ApprovalRequestDetail])
+    case hostStatus(HostManagementStatus)
     case channelStatus([ChannelCondition])
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -450,6 +452,7 @@ public enum ProjectionPayload: Codable, Hashable, Sendable {
         case tasks
         case conversations
         case approvals
+        case approvalDetails
         case hostStatus
         case channelStatus
     }
@@ -460,7 +463,9 @@ public enum ProjectionPayload: Codable, Hashable, Sendable {
         case .tasks: self = .tasks(try container.decode([TaskProjection].self, forKey: .value))
         case .conversations: self = .conversations(try container.decode(ConversationPage.self, forKey: .value))
         case .approvals: self = .approvals(try container.decode([ApprovalNotice].self, forKey: .value))
-        case .hostStatus: self = .hostStatus(try container.decode(HostCondition.self, forKey: .value))
+        case .approvalDetails:
+            self = .approvalDetails(try container.decode([ApprovalRequestDetail].self, forKey: .value))
+        case .hostStatus: self = .hostStatus(try container.decode(HostManagementStatus.self, forKey: .value))
         case .channelStatus: self = .channelStatus(try container.decode([ChannelCondition].self, forKey: .value))
         }
     }
@@ -476,6 +481,9 @@ public enum ProjectionPayload: Codable, Hashable, Sendable {
             try container.encode(value, forKey: .value)
         case let .approvals(value):
             try container.encode(Kind.approvals, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .approvalDetails(value):
+            try container.encode(Kind.approvalDetails, forKey: .kind)
             try container.encode(value, forKey: .value)
         case let .hostStatus(value):
             try container.encode(Kind.hostStatus, forKey: .kind)
@@ -541,6 +549,8 @@ public enum ProjectionChange: Codable, Hashable, Sendable {
     case conversationMessageAppended(ConversationMessageReference)
     case conversationUpdated(ConversationProjection)
     case approvalAvailable(ApprovalNotice)
+    case approvalDetailUpserted(ApprovalRequestDetail)
+    case approvalDetailRemoved(ApprovalRequestID)
     case hostConditionChanged(HostCondition)
     case channelConditionChanged(ChannelCondition)
 
@@ -555,6 +565,8 @@ public enum ProjectionChange: Codable, Hashable, Sendable {
         case conversationMessageAppended
         case conversationUpdated
         case approvalAvailable
+        case approvalDetailUpserted
+        case approvalDetailRemoved
         case hostConditionChanged
         case channelConditionChanged
     }
@@ -569,6 +581,12 @@ public enum ProjectionChange: Codable, Hashable, Sendable {
         case .conversationUpdated:
             self = .conversationUpdated(try container.decode(ConversationProjection.self, forKey: .value))
         case .approvalAvailable: self = .approvalAvailable(try container.decode(ApprovalNotice.self, forKey: .value))
+        case .approvalDetailUpserted:
+            self = .approvalDetailUpserted(
+                try container.decode(ApprovalRequestDetail.self, forKey: .value)
+            )
+        case .approvalDetailRemoved:
+            self = .approvalDetailRemoved(try container.decode(ApprovalRequestID.self, forKey: .value))
         case .hostConditionChanged: self = .hostConditionChanged(try container.decode(HostCondition.self, forKey: .value))
         case .channelConditionChanged:
             self = .channelConditionChanged(try container.decode(ChannelCondition.self, forKey: .value))
@@ -592,6 +610,12 @@ public enum ProjectionChange: Codable, Hashable, Sendable {
             try container.encode(value, forKey: .value)
         case let .approvalAvailable(value):
             try container.encode(Kind.approvalAvailable, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .approvalDetailUpserted(value):
+            try container.encode(Kind.approvalDetailUpserted, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .approvalDetailRemoved(value):
+            try container.encode(Kind.approvalDetailRemoved, forKey: .kind)
             try container.encode(value, forKey: .value)
         case let .hostConditionChanged(value):
             try container.encode(Kind.hostConditionChanged, forKey: .kind)

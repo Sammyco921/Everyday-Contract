@@ -108,6 +108,11 @@ public enum QueryKind: Codable, Hashable, Sendable {
     case projection(ProjectionKind)
     case conversationPage(ConversationPageRequest)
     case contentAvailability(ContentReferenceRequest)
+    case approvalHistory(ApprovalHistoryRequest)
+    case taskDetail(TaskDetailRequest)
+    case deviceList
+    case deviceDetail(DeviceDetailRequest)
+    case modelInventory
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case kind
@@ -118,6 +123,11 @@ public enum QueryKind: Codable, Hashable, Sendable {
         case projection
         case conversationPage
         case contentAvailability
+        case approvalHistory
+        case taskDetail
+        case deviceList
+        case deviceDetail
+        case modelInventory
     }
 
     public init(from decoder: Decoder) throws {
@@ -127,6 +137,16 @@ public enum QueryKind: Codable, Hashable, Sendable {
         case .conversationPage: self = .conversationPage(try container.decode(ConversationPageRequest.self, forKey: .value))
         case .contentAvailability:
             self = .contentAvailability(try container.decode(ContentReferenceRequest.self, forKey: .value))
+        case .approvalHistory:
+            self = .approvalHistory(try container.decode(ApprovalHistoryRequest.self, forKey: .value))
+        case .taskDetail:
+            self = .taskDetail(try container.decode(TaskDetailRequest.self, forKey: .value))
+        case .deviceList:
+            self = .deviceList
+        case .deviceDetail:
+            self = .deviceDetail(try container.decode(DeviceDetailRequest.self, forKey: .value))
+        case .modelInventory:
+            self = .modelInventory
         }
     }
 
@@ -142,6 +162,19 @@ public enum QueryKind: Codable, Hashable, Sendable {
         case let .contentAvailability(value):
             try container.encode(Kind.contentAvailability, forKey: .kind)
             try container.encode(value, forKey: .value)
+        case let .approvalHistory(value):
+            try container.encode(Kind.approvalHistory, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .taskDetail(value):
+            try container.encode(Kind.taskDetail, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case .deviceList:
+            try container.encode(Kind.deviceList, forKey: .kind)
+        case let .deviceDetail(value):
+            try container.encode(Kind.deviceDetail, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case .modelInventory:
+            try container.encode(Kind.modelInventory, forKey: .kind)
         }
     }
 }
@@ -169,7 +202,7 @@ public struct QueryRequest: Codable, Hashable, Sendable {
 }
 
 /// A non-empty text body for one conversation message.
-///
+
 /// The original string is retained; trimming is used only to reject bodies that contain no visible
 /// text. A body may not contain attachments, files, images, or artifact content. It is bounded by
 /// UTF-8 byte length and Unicode scalar count so neither dense multibyte text nor long single-byte
@@ -283,6 +316,9 @@ public struct ObjectiveCreation: Codable, Hashable, Sendable {
 public enum CommandPayload: Codable, Hashable, Sendable {
     case conversationMessageSubmission(ConversationMessageSubmission)
     case objectiveCreation(ObjectiveCreation)
+    case approvalDecisionSubmission(ApprovalDecisionSubmission)
+    case clarificationAnswer(ClarificationAnswerSubmission)
+    case deviceRevocation(DeviceRevocationRequest)
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case kind
@@ -292,6 +328,9 @@ public enum CommandPayload: Codable, Hashable, Sendable {
     private enum Kind: String, Codable, Sendable {
         case conversationMessageSubmission
         case objectiveCreation
+        case approvalDecisionSubmission
+        case clarificationAnswer
+        case deviceRevocation
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +344,18 @@ public enum CommandPayload: Codable, Hashable, Sendable {
             self = .objectiveCreation(
                 try container.decode(ObjectiveCreation.self, forKey: .value)
             )
+        case .approvalDecisionSubmission:
+            self = .approvalDecisionSubmission(
+                try container.decode(ApprovalDecisionSubmission.self, forKey: .value)
+            )
+        case .clarificationAnswer:
+            self = .clarificationAnswer(
+                try container.decode(ClarificationAnswerSubmission.self, forKey: .value)
+            )
+        case .deviceRevocation:
+            self = .deviceRevocation(
+                try container.decode(DeviceRevocationRequest.self, forKey: .value)
+            )
         }
     }
 
@@ -317,15 +368,25 @@ public enum CommandPayload: Codable, Hashable, Sendable {
         case let .objectiveCreation(value):
             try container.encode(Kind.objectiveCreation, forKey: .kind)
             try container.encode(value, forKey: .value)
+        case let .approvalDecisionSubmission(value):
+            try container.encode(Kind.approvalDecisionSubmission, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .clarificationAnswer(value):
+            try container.encode(Kind.clarificationAnswer, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .deviceRevocation(value):
+            try container.encode(Kind.deviceRevocation, forKey: .kind)
+            try container.encode(value, forKey: .value)
         }
     }
 }
 
 /// Client command intents in the shared communication contract. A command is never authority:
 /// the Host validates identity, authority, target, parameters, consequences, and required approval.
-/// `submitConversationMessage` uses `CommandPayload.conversationMessageSubmission` and
-/// `createObjective` uses `CommandPayload.objectiveCreation` rather than generic parameters for
-/// their subject matter.
+/// `submitConversationMessage` uses `CommandPayload.conversationMessageSubmission`,
+/// `createObjective` uses `CommandPayload.objectiveCreation`, and `submitApprovalDecision` uses
+/// `CommandPayload.approvalDecisionSubmission` rather than generic parameters for their subject
+/// matter.
 public enum CommandKind: String, Codable, CaseIterable, Sendable {
     case createObjective
     case modifyObjective

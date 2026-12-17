@@ -14,7 +14,7 @@ private func makeContractJSONDecoder() -> JSONDecoder {
 }
 
 /// The supported validated JSON boundary used by Host and Client.
-///
+
 /// `decode` enforces the message-size limit, ISO-8601 date decoding, strict field rejection, JSON
 /// nesting limits, and semantic rules in `ContractValidator`. Direct `Codable` decoding of the
 /// contract types is structural only: it does not enforce size limits or semantic validation, and

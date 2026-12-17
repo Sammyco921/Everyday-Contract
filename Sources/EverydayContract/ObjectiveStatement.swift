@@ -1,7 +1,7 @@
 import Foundation
 
 /// A canonical, bounded statement describing the objective a Client asks the Host to create.
-///
+
 /// The stored value is canonical: NFC-normalized, trimmed, with internal whitespace runs collapsed
 /// to one ASCII space. The original spelling is not retained because every consumer must see the
 /// same bytes for validation, display, and replay comparisons.

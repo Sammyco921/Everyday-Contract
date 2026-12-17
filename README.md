@@ -119,6 +119,7 @@ envelope. The current rules are:
 | `QueryResult.projection` | Required | Envelope position and identity equal the snapshot's |
 | `QueryResult.conversationPage` | Required | Envelope position equals `ConversationPage.hostPosition` |
 | `QueryResult.contentAvailability` | Required | Envelope position is when the availability fact was reported |
+| `QueryResult.approvalHistory` | Required | Envelope position equals `ApprovalHistory.hostPosition`; entries are position ordered |
 | `SynchronizationResponse.snapshot` | Required | Envelope position and identity equal the snapshot's |
 | `SynchronizationResponse.delta` | Required | Envelope position and identity equal `toPosition` and `hostIdentity` |
 | `SynchronizationResponse.applied` | Required | Envelope position equals the acknowledged position |
@@ -126,8 +127,10 @@ envelope. The current rules are:
 | `CommandResult` | Conditional | May be positionless when no committed position applies. If `hostPosition` is present, the envelope must carry Host identity and position and they must agree |
 
 Events require Host identity and position. An `approvalAvailable` event or delta change must carry an
-`ApprovalNotice.hostPosition` equal to the containing position. Acknowledgement, error, and heartbeat
-messages are not projection state and do not independently require Host state.
+`ApprovalNotice.hostPosition` equal to the containing position. Typed approval detail changes and
+`approvalStateChanged` events require `ApprovalRequestDetail.hostPosition` to equal the containing
+position. Acknowledgement, error, and heartbeat messages are not projection state and do not
+independently require Host state.
 
 ### Task and conversation synchronization
 
@@ -144,8 +147,9 @@ contract.
 Contract validates these consistency relationships: a snapshot's `projection` matches its
 `ProjectionPayload` case; every delta change belongs to the delta's declared projection; a
 conversations snapshot's nested `ConversationPage.hostPosition` equals the snapshot position;
-envelope Host position agrees with nested snapshot, page, delta, and approval-notice positions; and
-request/response conversation pages stay within `ContractLimits.maximumPageSize` items.
+envelope Host position agrees with nested snapshot, page, delta, approval-notice, and approval-detail
+positions; and request/response conversation and approval-history pages stay within
+`ContractLimits.maximumPageSize` items.
 
 Contract does not validate or enforce delta ordering, contiguity, deduplication, gap buffering, stale
 detection, or recovery. Position ordering, continuity decisions, buffering, and recovery behavior are
@@ -166,25 +170,111 @@ Contract releases use SemVer. The supported grammar is the strict numeric triple
 build metadata such as `1.0.0-alpha` or `1.0.0+build.5` are **not** currently supported and are
 rejected as malformed.
 
-This release publishes Contract package `1.2.0`. Its current profile advertises package version
-`1.2.0`, protocol version `1.2.0`, schema version `1.2.0`, and supported protocol range
-`1.2.0...1.2.0`. `ProtocolRange.supports(_:)`, `ProtocolRange.intersection(with:)`,
-and profile validation are package-local compatibility helpers over the versions peers declare. They
-do not perform a wire-level version-negotiation handshake; applications decide how to exchange
-declarations and select a mutually supported version. A breaking protocol change requires a Contract
-major version. Unsupported versions are refused by validation rather than silently downgraded.
+This source tree declares Contract package `2.0.0` for coordinated local development. Its current profile advertises package version
+`2.0.0`, protocol version `2.0.0`, schema version `2.0.0`, and supported protocol range
+`2.0.0...2.0.0`. The published `1.2.0` and `1.3.0` profiles remain registered so their fixtures and peers continue
+to validate under their own exact version; `ContractProfiles.profile(for:)` selects a registered
+profile from the envelope's protocol version. `ContractProfiles.v1` is a legacy alias for the
+original `1.2.0` profile, while `ContractProfiles.current` is now `2.0.0` (the V2 profile). `ProtocolRange.supports(_:)`,
+`ProtocolRange.intersection(with:)`, and profile validation are package-local compatibility helpers
+over the versions peers declare. They do not perform a wire-level version-negotiation handshake;
+applications decide how to exchange declarations and select a mutually supported version. A breaking
+protocol change requires a Contract major version. Unsupported versions are refused by validation
+rather than silently downgraded.
 
-Schema compatibility is exact for the current profile: an incoming message whose schema version is
-not exactly `1.2.0` is refused. A future schema change must therefore be treated as a coordinated
-release. Because unknown fields are rejected, a newer peer that adds a field will be refused by an
-older peer.
+### Contract V2 release
 
-Contract 1.2.0 adds typed `createObjective` intent and result, `ObjectiveStatement`, `TaskStatus.draft`,
-and a required statement on every task projection. The earlier `submitConversationMessage` command,
-optional `CommandRequest.payload` field, and `conversationMessageContent` event remain present. Strict
-peers on older Contract releases reject the 1.2.0 versions and wire surface. Applications must
-upgrade Contract dependencies together before emitting or accepting it; mixed-release tolerance is
-not implemented.
+The public Contract V2 release corresponds to the internal `v2_0_0` protocol profile. The internal
+profile version and the public release tag are distinct concepts:
+
+- **Internal profile version** (`v2_0_0`): governs wire/protocol compatibility. Messages carrying
+  protocol version `2.0.0` are only mutually compatible with other V2 peers (supported protocol range
+  `2.0.0...2.0.0`). They are refused by peers that only support `1.x`.
+- **Public release tag** (`Contract V2`): identifies the published artifact. It does not automatically
+  determine any internal profile version; the mapping is established explicitly in this release.
+
+V2 is a major version bump from the 1.x baseline. Following SemVer, breaking protocol changes are
+permitted but must be documented. The `v2_0_0` profile currently mirrors the 1.3.0 wire surface with
+its protocol version advanced to `2.0.0`. No protocol fields, kinds, or validation rules were removed
+or changed beyond the version bump. If a future V2 patch adds breaking changes, the supported protocol
+range and this documentation will be updated accordingly.
+
+`ContractProfiles.registered` now contains `[v2_0_0, v1_3_0, v1_2_0]`. All three remain available for
+validation; selecting one profile does not affect another. Mixed-release tolerance (a V2 peer accepting
+a 1.3.0 message under the V2 profile) is not implemented: peers must declare and match their own exact
+version.
+
+Schema compatibility is exact for each registered profile: an incoming message whose schema version
+does not equal the selected profile's schema version is refused. A future schema change must
+therefore be treated as a coordinated release. Because unknown fields are rejected, a newer peer
+that adds a field will be refused by an older peer.
+
+Contract 1.2.0 added typed `createObjective` intent and result, `ObjectiveStatement`, `TaskStatus.draft`,
+and a required statement on every task projection. Contract 1.3.0 is additive over that baseline: the
+four-field `ApprovalNotice`, `.approvals` projection, and bare `submitApprovalDecision` command shape
+are not redefined by the 1.3.0 profile gate. The pre-existing typed-payload rule for
+`submitApprovalDecision` in this source tree still applies. 1.3.0 adds typed approval request details,
+immutable action/artifact binding with a deterministic SHA-256 digest, typed decision submission and
+authoritative commit/rejection results, typed approval detail snapshots/deltas and state events, and
+bounded approval-history query/result values. Typed 1.3 approval request and response surfaces are gated by the envelope
+profile, including approval-detail projection queries, approval-history queries, typed
+`submitApprovalDecision` payloads, approval-detail projection synchronization requests, typed approval
+snapshots/deltas/events, approval history results, and typed approval decision results. A 1.3-only
+surface relabeled as 1.2 is rejected, while the original 1.2 fixtures and legitimate 1.2 request
+surfaces remain valid under their own profile. Strict peers on older Contract releases reject the 1.3.0 versions and
+wire surface. Applications must upgrade Contract dependencies together before emitting or accepting
+it; mixed-release tolerance is not implemented.
+
+### Approval wire surface (1.3.0)
+
+The 1.3.0 approval types describe Host-authoritative facts and typed Client intent; they do not
+create authority. `ApprovalRequestDetail` carries the exact operation, optional objective, artifact
+state, lifecycle status, expiry/invalidation evidence, and an `ApprovalActionBinding`. The detail's
+objective and operation identifiers must equal those in the binding payload; a digest-only agreement
+is not sufficient. The binding contains a canonical payload plus its lowercase 64-character SHA-256
+digest. `canonicalData()` uses the package's sorted-key JSON encoder convention, so Host and Client
+can independently derive the same digest. A digest is only a compact reference; the Host must
+revalidate the underlying action, artifact state, account, application, and capability against its
+own durable authority.
+
+`ApprovalDecisionSubmission` is a typed command payload containing the request ID, a decision ID,
+the decision, and the observed binding digest. The command target must be `.approval(requestID)` and
+must match the submission. The envelope must carry a session or device binding and an idempotency
+key; it must not carry Host identity or position. The Host decides exact-once semantics, conflict
+handling, expiry, invalidation, authentication, authorization, and whether a decision changes any
+execution authority. Contract validation enforces the typed shape, target, profile, and cross-field
+consistency rules below; it does not decide those application-level questions or grant authority.
+
+Authoritative outcomes are carried by `CommandResultPayload.approvalDecision`:
+`ApprovalDecisionResult.committed` includes the committed decision and the updated Host state, while
+`.rejected` uses the closed `ApprovalDecisionStatus` vocabulary (duplicate, conflict, invalidRequest,
+unauthorized, expired, invalidated, bindingMismatch, unavailable, and so on). Validation does not
+accept `committed` or `duplicate` as a typed rejection status. A committed result must
+carry a terminal detail whose status matches the decision, whose decision identity, position, and
+evidence agree with the commit, and whose decision time does not postdate the commit. A result marked
+`wasDuplicate` is not exempt from those rules. A typed result must agree with
+`CommandResult.status`: a commit requires `.completed`, and a typed rejection requires `.rejected`,
+an approval request ID, and a non-committed/non-duplicate rejection status. Generic completed or
+accepted results cannot carry closed approval-authority keys; non-authoritative failure metadata
+remains valid. When `causationID` is present, it must agree with `acceptedMessageID`, and causation
+cannot appear without an accepted message. Absence of both anchors remains legal for existing
+peers. The wire has no command-kind linkage, so Contract cannot prove that a typed result answers a
+specific submission; the Client must still correlate typed results with its pending request kind.
+An acknowledgement, transport receipt, ordinary message, or email is never an approval or a
+committed result.
+
+Typed detail synchronization uses `ProjectionKind.approvalDetails`,
+`ProjectionPayload.approvalDetails`, `ProjectionChange.approvalDetailUpserted/removed`, and
+`EventPayload.approvalStateChanged`. Every detail position must equal the envelope or delta
+position. `ApprovalStateChangeKind` must match the detail's lifecycle status and evidence:
+`.requestCreated` requires pending, `.decisionCommitted` requires a terminal decision,
+`.invalidated` requires invalidation evidence, and `.expired` requires expiry evidence.
+`QueryKind.approvalHistory` and `QueryResult.approvalHistory` provide bounded history with an
+explicit Host position. A history result must not exceed `ContractLimits.maximumPageSize`, must be
+ordered by `(hostPosition, approvalRequestID)` with unique request IDs, and must correlate any
+included commit with its detail; a decided entry without a correlated commit is rejected. The legacy
+four-field approval notice surface remains valid at 1.2.0 and 1.3.0 and is not replaced by these
+typed values.
 
 ### Serialization and the validated decoding boundary
 
@@ -239,9 +329,14 @@ session/device binding presence, Host identity and position for Host-authored st
 position agreement, projection/payload and change/projection consistency, idempotency presence,
 request and response page bounds, parameter bounds and nesting, conversation submission target and
 typed-payload rules, `createObjective` target/parameter/typed-payload rules, generic versus typed
-command-result exclusivity, Client Host-state exclusion, Host publication position agreement, and error
-representations. Body non-emptiness and body byte/scalar bounds are enforced by
-`ConversationMessageBody` at construction and decoding. Objective-statement canonicalization,
+command-result exclusivity and approval-authority key smuggling, Client Host-state exclusion, Host
+publication position agreement, 1.3 approval-surface profile gating, approval submission
+target/payload rules, approval binding digest and detail/binding identity agreement, approval detail
+lifecycle and state-change kind evidence, commit decision/status/position/timing correlation,
+duplicate-replay semantics, approval snapshot/delta/event position agreement, bounded and
+deterministically ordered approval history with correlated commits, typed-result/status and
+causation correlation, and error representations. Body non-emptiness and body byte/scalar bounds are
+enforced by `ConversationMessageBody` at construction and decoding. Objective-statement canonicalization,
 control-character rejection, and scalar/byte bounds are enforced by `ObjectiveStatement` at
 construction and decoding.
 
@@ -288,12 +383,20 @@ payload validation, objective-statement canonicalization and inclusive scalar/by
 snapshot and delta statement requirements, parameter smuggling and Client Host-state rejection,
 request and response page bounds, inclusive parameter/nesting/message-size limits and their rejection
 just beyond those limits, event and command-result round trips, encode-side size enforcement, the
-structural-versus-validated decoding distinction, and the public message/status surface.
+structural-versus-validated decoding distinction, the public message/status surface, registered
+1.2.0/1.3.0 profile behavior, approval binding digest determinism and tampering, typed decision
+submission and result round trips, approval detail snapshot/delta/event position rules, bounded
+approval history, unknown approval fields, and five checked-in 1.3.0 approval fixtures. The
+correction suite adds adversarial checks for relabeled 1.3 approval surfaces, detail/binding identity
+mismatches, contradictory commits and duplicate replays, history result bounds and deterministic
+ordering, state-change kind contradictions, typed-result/status and causation contradictions,
+generic approval-authority smuggling, absent causation anchors, and the legacy `v1` alias.
 
 This coverage is a regression check, not a guarantee. These tests do not establish duplicate-key
 rejection, standards-based canonical JSON, TLS or authentication enforcement, delta ordering or gap
-handling, a wire-level negotiation handshake, or Host authority and durable decision records. Those
-behaviors are explicitly outside Contract or belong to the applications.
+handling, a wire-level negotiation handshake, Host authentication/authorization, durable decision
+records, that a typed result answers a specific submission, or that an owner decision authorizes
+execution. Those behaviors are explicitly outside Contract or belong to the applications.
 
 ## Non-goals
 

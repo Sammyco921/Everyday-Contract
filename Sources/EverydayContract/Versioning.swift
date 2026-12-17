@@ -68,6 +68,8 @@ public struct SemanticVersion: Codable, Hashable, Comparable, Sendable, CustomSt
 
     public static let v1_0_0 = SemanticVersion(major: 1, minor: 0, patch: 0)
     public static let v1_2_0 = SemanticVersion(major: 1, minor: 2, patch: 0)
+    public static let v1_3_0 = SemanticVersion(major: 1, minor: 3, patch: 0)
+    public static let v2_0_0 = SemanticVersion(major: 2, minor: 0, patch: 0)
 }
 
 /// An inclusive SemVer range. A declared range must represent semantics the peer actually implements.
@@ -162,8 +164,9 @@ public struct ContractProfile: Codable, Hashable, Sendable {
 }
 
 public enum ContractProfiles {
-    /// The baseline contract implemented by this package. No future compatibility is claimed.
-    public static let v1 = ContractProfile(
+    /// The published 1.2.0 baseline. It is retained byte-for-byte in meaning so existing fixtures and
+    /// peers are not silently redefined.
+    public static let v1_2_0 = ContractProfile(
         packageVersion: .v1_2_0,
         protocolVersion: .v1_2_0,
         supportedProtocolRange: try! ProtocolRange(
@@ -173,7 +176,53 @@ public enum ContractProfiles {
         schemaVersion: .v1_2_0
     )
 
-    public static let current = v1
+    /// The additive protocol profile. Only 1.3.0 messages are accepted under this profile; 1.2.0
+    /// messages remain valid under their own registered profile.
+    public static let v1_3_0 = ContractProfile(
+        packageVersion: .v1_3_0,
+        protocolVersion: .v1_3_0,
+        supportedProtocolRange: try! ProtocolRange(
+            minimum: .v1_3_0,
+            maximum: .v1_3_0
+        ),
+        schemaVersion: .v1_3_0
+    )
+
+    /// Historical alias retained for source compatibility with 1.2.0-era call sites. It keeps its
+    /// original baseline meaning; it must never silently select the 1.3.0 approval profile.
+    /// New call sites should use `v1_2_0` or `v1_3_0` explicitly.
+    public static let v1 = v1_2_0
+
+    /// The public Contract V2 release profile.
+    ///
+    /// V2 is a major version bump from the 1.x baseline. It is a peer of v1_2_0 and v1_3_0,
+    /// not a replacement: all three profiles remain registered so existing 1.x peers can
+    /// continue to validate their own messages. V2 messages carry protocolVersion 2.0.0
+    /// and are only mutually compatible with other V2 peers (supported range v2_0_0...v2_0_0).
+    ///
+    /// The internal profile version (v2_0_0) and the public release tag (Contract V2) are
+    /// distinct concepts: the profile governs wire/protocol compatibility, while the public
+    /// tag identifies the published artifact. They happen to share the same version number
+    /// because V2 introduces no additional protocol change beyond the major version bump.
+    public static let v2_0_0 = ContractProfile(
+        packageVersion: .v2_0_0,
+        protocolVersion: .v2_0_0,
+        supportedProtocolRange: try! ProtocolRange(
+            minimum: .v2_0_0,
+            maximum: .v2_0_0
+        ),
+        schemaVersion: .v2_0_0
+    )
+
+    public static let current = v2_0_0
+
+    /// All versions this package can validate. Registration is explicit; no peer-supplied version
+    /// silently selects a different schema.
+    public static let registered: [ContractProfile] = [v2_0_0, v1_3_0, v1_2_0]
+
+    public static func profile(for version: SemanticVersion) -> ContractProfile? {
+        registered.first { $0.protocolVersion == version }
+    }
 }
 
 public enum ContractCompatibility {

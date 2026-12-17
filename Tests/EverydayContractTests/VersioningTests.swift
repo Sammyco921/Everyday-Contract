@@ -98,19 +98,33 @@ struct VersioningTests {
         }
     }
 
-    @Test("Current profile claims only its implemented 1.2.0 baseline")
+    @Test("Current profile claims its implemented V2 baseline")
     func currentProfile() {
-        #expect(ContractProfiles.current.packageVersion == .v1_2_0)
-        #expect(ContractProfiles.current.protocolVersion == .v1_2_0)
-        #expect(ContractProfiles.current.schemaVersion == .v1_2_0)
-        #expect(ContractProfiles.current.supportedProtocolRange.minimum == .v1_2_0)
-        #expect(ContractProfiles.current.supportedProtocolRange.maximum == .v1_2_0)
-        #expect(ContractProfiles.current.supportedProtocolRange.supports(.v1_2_0))
+        #expect(ContractProfiles.current.packageVersion == .v2_0_0)
+        #expect(ContractProfiles.current.protocolVersion == .v2_0_0)
+        #expect(ContractProfiles.current.schemaVersion == .v2_0_0)
+        #expect(ContractProfiles.current.supportedProtocolRange.minimum == .v2_0_0)
+        #expect(ContractProfiles.current.supportedProtocolRange.maximum == .v2_0_0)
+        #expect(ContractProfiles.current.supportedProtocolRange.supports(.v2_0_0))
+        #expect(!ContractProfiles.current.supportedProtocolRange.supports(.v1_3_0))
+        #expect(!ContractProfiles.current.supportedProtocolRange.supports(.v1_2_0))
         #expect(!ContractProfiles.current.supportedProtocolRange.supports(
-            SemanticVersion(major: 1, minor: 1, patch: 0)
+            SemanticVersion(major: 1, minor: 3, patch: 1)
         ))
-        #expect(!ContractProfiles.current.supportedProtocolRange.supports(
-            SemanticVersion(major: 1, minor: 2, patch: 1)
-        ))
+    }
+
+    @Test("Registered 1.2.0 profile preserves the published baseline")
+    func preservedBaselineProfile() throws {
+        let baseline = try #require(ContractProfiles.profile(for: .v1_2_0))
+        #expect(baseline == ContractProfiles.v1_2_0)
+        #expect(baseline.packageVersion == .v1_2_0)
+        #expect(baseline.protocolVersion == .v1_2_0)
+        #expect(baseline.schemaVersion == .v1_2_0)
+        #expect(baseline.supportedProtocolRange.minimum == .v1_2_0)
+        #expect(baseline.supportedProtocolRange.maximum == .v1_2_0)
+        #expect(ContractProfiles.profile(for: .v1_3_0) == ContractProfiles.v1_3_0)
+        #expect(ContractProfiles.profile(for: .v2_0_0) == ContractProfiles.v2_0_0)
+        #expect(ContractProfiles.profile(for: SemanticVersion(major: 1, minor: 4, patch: 0)) == nil)
+        #expect(ContractProfiles.registered.count == 3)
     }
 }

@@ -42,7 +42,7 @@ public enum ResponsePayload: Codable, Hashable, Sendable {
 }
 
 /// A Host-authored answer to a query.
-///
+
 /// - `projection` and `conversationPage` represent committed Host state and require Host identity and
 ///   position on the envelope. The page's own position must agree with the envelope.
 /// - `contentAvailability` reports committed availability/integrity facts and requires Host identity
@@ -51,6 +51,11 @@ public enum QueryResult: Codable, Hashable, Sendable {
     case projection(ProjectionSnapshot)
     case conversationPage(ConversationPage)
     case contentAvailability(ContentAvailability)
+    case approvalHistory(ApprovalHistory)
+    case taskDetail(TaskDetail)
+    case deviceList(DeviceList)
+    case deviceDetail(DeviceDetail)
+    case modelInventory(ModelInventory)
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case kind
@@ -61,6 +66,11 @@ public enum QueryResult: Codable, Hashable, Sendable {
         case projection
         case conversationPage
         case contentAvailability
+        case approvalHistory
+        case taskDetail
+        case deviceList
+        case deviceDetail
+        case modelInventory
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +80,14 @@ public enum QueryResult: Codable, Hashable, Sendable {
         case .conversationPage: self = .conversationPage(try container.decode(ConversationPage.self, forKey: .value))
         case .contentAvailability:
             self = .contentAvailability(try container.decode(ContentAvailability.self, forKey: .value))
+        case .approvalHistory:
+            self = .approvalHistory(try container.decode(ApprovalHistory.self, forKey: .value))
+        case .taskDetail:
+            self = .taskDetail(try container.decode(TaskDetail.self, forKey: .value))
+        case .deviceList: self = .deviceList(try container.decode(DeviceList.self, forKey: .value))
+        case .deviceDetail: self = .deviceDetail(try container.decode(DeviceDetail.self, forKey: .value))
+        case .modelInventory:
+            self = .modelInventory(try container.decode(ModelInventory.self, forKey: .value))
         }
     }
 
@@ -85,6 +103,21 @@ public enum QueryResult: Codable, Hashable, Sendable {
         case let .contentAvailability(value):
             try container.encode(Kind.contentAvailability, forKey: .kind)
             try container.encode(value, forKey: .value)
+        case let .approvalHistory(value):
+            try container.encode(Kind.approvalHistory, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .taskDetail(value):
+            try container.encode(Kind.taskDetail, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .deviceList(value):
+            try container.encode(Kind.deviceList, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .deviceDetail(value):
+            try container.encode(Kind.deviceDetail, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .modelInventory(value):
+            try container.encode(Kind.modelInventory, forKey: .kind)
+            try container.encode(value, forKey: .value)
         }
     }
 }
@@ -99,7 +132,7 @@ public enum CommandStatus: String, Codable, CaseIterable, Sendable {
 }
 
 /// Host-authored result for a successfully created objective.
-///
+
 /// The identifier is Host-generated. Contract does not infer persistence or authority from it.
 public struct ObjectiveCreationResult: Codable, Hashable, Sendable {
     public let createdObjectiveID: ObjectiveID
@@ -133,6 +166,9 @@ public struct ObjectiveCreationResult: Codable, Hashable, Sendable {
 /// and must never be present on the same `CommandResult`.
 public enum CommandResultPayload: Codable, Hashable, Sendable {
     case objectiveCreation(ObjectiveCreationResult)
+    case approvalDecision(ApprovalDecisionResult)
+    case clarificationAnswer(ClarificationAnswerResult)
+    case deviceRevocation(DeviceRevocationResult)
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case kind
@@ -141,6 +177,9 @@ public enum CommandResultPayload: Codable, Hashable, Sendable {
 
     private enum Kind: String, Codable, Sendable {
         case objectiveCreation
+        case approvalDecision
+        case clarificationAnswer
+        case deviceRevocation
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +193,18 @@ public enum CommandResultPayload: Codable, Hashable, Sendable {
             self = .objectiveCreation(
                 try container.decode(ObjectiveCreationResult.self, forKey: .value)
             )
+        case .approvalDecision:
+            self = .approvalDecision(
+                try container.decode(ApprovalDecisionResult.self, forKey: .value)
+            )
+        case .clarificationAnswer:
+            self = .clarificationAnswer(
+                try container.decode(ClarificationAnswerResult.self, forKey: .value)
+            )
+        case .deviceRevocation:
+            self = .deviceRevocation(
+                try container.decode(DeviceRevocationResult.self, forKey: .value)
+            )
         }
     }
 
@@ -162,6 +213,15 @@ public enum CommandResultPayload: Codable, Hashable, Sendable {
         switch self {
         case let .objectiveCreation(value):
             try container.encode(Kind.objectiveCreation, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .approvalDecision(value):
+            try container.encode(Kind.approvalDecision, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .clarificationAnswer(value):
+            try container.encode(Kind.clarificationAnswer, forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case let .deviceRevocation(value):
+            try container.encode(Kind.deviceRevocation, forKey: .kind)
             try container.encode(value, forKey: .value)
         }
     }

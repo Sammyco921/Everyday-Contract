@@ -32,6 +32,17 @@ public enum ContractValidationError: Error, Equatable, LocalizedError {
     case missingObjectiveCreationTarget
     case invalidObjectiveCreationTarget
     case commandResultRepresentationConflict
+    case invalidApprovalTarget
+    case approvalTargetMismatch
+    case invalidApprovalDecisionResult(String)
+    case invalidApprovalRequestDetail(String)
+    case approvalHistoryLimitExceeded(limit: UInt32, maximum: UInt32)
+    case approvalHistoryResultLimitExceeded(count: UInt32, maximum: UInt32)
+    case approvalStatePositionMismatch
+    case approvalSurfaceRequiresProtocol(required: SemanticVersion)
+    case invalidDeviceTarget
+    case deviceTargetMismatch
+    case invalidDeviceRevocationResult(String)
 
     public var errorDescription: String? {
         switch self {
@@ -97,6 +108,28 @@ public enum ContractValidationError: Error, Equatable, LocalizedError {
             return "createObjective requires the none target."
         case .commandResultRepresentationConflict:
             return "A command result cannot carry both generic and typed result representations."
+        case .invalidApprovalTarget:
+            return "submitApprovalDecision requires an approval target."
+        case .approvalTargetMismatch:
+            return "The command target and approval decision request do not match."
+        case let .invalidApprovalDecisionResult(reason):
+            return "Invalid approval decision result: \(reason)."
+        case let .invalidApprovalRequestDetail(reason):
+            return "Invalid approval request detail: \(reason)."
+        case let .approvalHistoryLimitExceeded(limit, maximum):
+            return "Approval history limit \(limit) exceeds \(maximum)."
+        case let .approvalHistoryResultLimitExceeded(count, maximum):
+            return "Approval history response has \(count) entries, exceeding \(maximum)."
+        case .approvalStatePositionMismatch:
+            return "Approval state position does not match the envelope."
+        case let .approvalSurfaceRequiresProtocol(required):
+            return "This approval payload surface requires protocol \(required)."
+        case .invalidDeviceTarget:
+            return "revokeDevice requires a device target."
+        case .deviceTargetMismatch:
+            return "The command target and device revocation request do not match."
+        case let .invalidDeviceRevocationResult(reason):
+            return "Invalid device revocation result: \(reason)."
         }
     }
 }
@@ -114,13 +147,17 @@ public enum ContractValidator {
             )
         }
 
-        let profile = ContractProfiles.current
-        guard profile.supportedProtocolRange.supports(envelope.protocolVersion) else {
+        guard let profile = ContractProfiles.profile(for: envelope.protocolVersion),
+              profile.supportedProtocolRange.supports(envelope.protocolVersion) else {
             throw ContractValidationError.unsupportedProtocolVersion(envelope.protocolVersion)
         }
         guard envelope.schemaVersion == profile.schemaVersion else {
             throw ContractValidationError.unsupportedSchemaVersion(envelope.schemaVersion)
         }
+
+        // The profile selected by the envelope governs the wire surface, not just the version numbers.
+        // Relabeling a 1.3.0-only approval message as 1.2.0 must not make it acceptable to a 1.2.0 peer.
+        try validateApprovalSurface(for: message.payload, profile: profile)
 
         if payloadKind != .heartbeat, envelope.sessionID == nil, envelope.deviceID == nil {
             throw ContractValidationError.missingSessionOrDeviceBinding
@@ -162,19 +199,149 @@ public enum ContractValidator {
         }
     }
 
+    /// 1.2.0 keeps its four-field approval notice, `.approvals` projection, and bare
+    /// `submitApprovalDecision` command. Every typed approval detail, history, decision, and
+    /// approval-detail projection query/synchronization-open request belongs only to 1.3.0, even if
+    /// a peer relabels the envelope. The envelope profile governs both request and response surfaces.
+    private static func validateApprovalSurface(
+        for payload: MessagePayload,
+        profile: ContractProfile
+    ) throws {
+        guard profile.protocolVersion < .v1_3_0 else { return }
+
+        func requireCurrent() throws {
+            throw ContractValidationError.approvalSurfaceRequiresProtocol(required: .v1_3_0)
+        }
+
+        switch payload {
+        case let .request(request):
+            switch request {
+            case let .query(query):
+                switch query.query {
+                case .approvalHistory:
+                    try requireCurrent()
+                case let .projection(projection):
+                    if projection == .approvalDetails { try requireCurrent() }
+                case .taskDetail:
+                    try requireCurrent()
+                case .deviceList, .deviceDetail, .modelInventory:
+                    try requireCurrent()
+                case .conversationPage, .contentAvailability:
+                    break
+                }
+            case let .command(command):
+                if command.command == .submitApprovalDecision, command.payload != nil {
+                    try requireCurrent()
+                }
+                if command.command == .answerClarification {
+                    try requireCurrent()
+                }
+                if command.command == .revokeDevice, command.payload != nil {
+                    try requireCurrent()
+                }
+            case let .synchronize(synchronize):
+                switch synchronize.operation {
+                case let .open(projection, _):
+                    if projection == .approvalDetails { try requireCurrent() }
+                case let .applied(projection, _):
+                    if projection == .approvalDetails { try requireCurrent() }
+                }
+            }
+        case let .response(response):
+            switch response {
+            case let .queryResult(result):
+                switch result {
+                case let .projection(snapshot):
+                    if snapshot.projection == .approvalDetails || usesTypedApprovalDetails(snapshot.payload) {
+                        try requireCurrent()
+                    }
+                case .approvalHistory:
+                    try requireCurrent()
+                case .taskDetail:
+                    try requireCurrent()
+                case .deviceList, .deviceDetail, .modelInventory:
+                    try requireCurrent()
+                case .conversationPage, .contentAvailability:
+                    break
+                }
+            case let .commandResult(result):
+                if let typed = result.typedResult {
+                    switch typed {
+                    case .approvalDecision:
+                        try requireCurrent()
+                    case .clarificationAnswer:
+                        try requireCurrent()
+                    case .deviceRevocation:
+                        try requireCurrent()
+                    case .objectiveCreation:
+                        break
+                    }
+                }
+            case let .synchronization(synchronization):
+                switch synchronization {
+                case let .snapshot(snapshot):
+                    if snapshot.projection == .approvalDetails || usesTypedApprovalDetails(snapshot.payload) {
+                        try requireCurrent()
+                    }
+                case let .delta(delta):
+                    if delta.projection == .approvalDetails { try requireCurrent() }
+                    for change in delta.changes {
+                        if isTypedApprovalDetailChange(change) { try requireCurrent() }
+                    }
+                case .applied, .unavailable:
+                    break
+                }
+            }
+        case let .event(event):
+            switch event {
+            case .approvalStateChanged:
+                try requireCurrent()
+            case let .projectionChanged(change):
+                if isTypedApprovalDetailChange(change) { try requireCurrent() }
+            case .approvalAvailable, .hostCondition, .channelCondition, .recoveryNotice,
+                 .conversationMessageContent:
+                break
+            }
+        case .acknowledgement, .error, .heartbeat:
+            break
+        }
+    }
+
+    private static func usesTypedApprovalDetails(_ payload: ProjectionPayload) -> Bool {
+        if case .approvalDetails = payload { return true }
+        return false
+    }
+
+    private static func isTypedApprovalDetailChange(_ change: ProjectionChange) -> Bool {
+        if case .approvalDetailUpserted = change { return true }
+        if case .approvalDetailRemoved = change { return true }
+        return false
+    }
+
     private static func validateRequest(
         _ request: RequestPayload,
         envelope: MessageEnvelope
     ) throws {
         switch request {
         case let .query(query):
-            if case let .conversationPage(page) = query.query {
+            switch query.query {
+            case let .conversationPage(page):
                 guard page.limit <= ContractLimits.maximumPageSize else {
                     throw ContractValidationError.pageLimitExceeded(
                         limit: page.limit,
                         maximum: ContractLimits.maximumPageSize
                     )
                 }
+            case let .approvalHistory(history):
+                guard history.limit <= ContractLimits.maximumPageSize else {
+                    throw ContractValidationError.approvalHistoryLimitExceeded(
+                        limit: history.limit,
+                        maximum: ContractLimits.maximumPageSize
+                    )
+                }
+            case .projection, .contentAvailability, .taskDetail, .deviceList, .deviceDetail,
+                 .modelInventory:
+                break
             }
         case let .command(command):
             guard envelope.idempotencyKey != nil else {
@@ -185,6 +352,12 @@ public enum ContractValidator {
                 try validateConversationMessageSubmission(command, envelope: envelope)
             case .createObjective:
                 try validateObjectiveCreation(command, envelope: envelope)
+            case .submitApprovalDecision:
+                try validateApprovalDecisionSubmission(command, envelope: envelope)
+            case .answerClarification:
+                try validateClarificationAnswer(command, envelope: envelope)
+            case .revokeDevice:
+                try validateDeviceRevocation(command, envelope: envelope)
             default:
                 guard command.payload == nil else {
                     throw ContractValidationError.unexpectedCommandPayload(command.command)
@@ -247,6 +420,87 @@ public enum ContractValidator {
         }
     }
 
+    private static func validateApprovalDecisionSubmission(
+        _ command: CommandRequest,
+        envelope: MessageEnvelope
+    ) throws {
+        guard let target = command.target else {
+            throw ContractValidationError.invalidApprovalTarget
+        }
+        guard case let .approval(targetRequestID) = target else {
+            throw ContractValidationError.invalidApprovalTarget
+        }
+        guard let payload = command.payload else {
+            throw ContractValidationError.missingCommandPayload(command.command)
+        }
+        guard case let .approvalDecisionSubmission(submission) = payload else {
+            throw ContractValidationError.unexpectedCommandPayload(command.command)
+        }
+        guard submission.approvalRequestID == targetRequestID else {
+            throw ContractValidationError.approvalTargetMismatch
+        }
+        guard command.parameters.isEmpty else {
+            throw ContractValidationError.commandParametersNotAllowed(command.command)
+        }
+        guard envelope.hostIdentity == nil, envelope.hostPosition == nil else {
+            throw ContractValidationError.clientCommandCarriesHostState
+        }
+    }
+
+    private static func validateClarificationAnswer(
+        _ command: CommandRequest,
+        envelope: MessageEnvelope
+    ) throws {
+        guard let target = command.target else {
+            throw ContractValidationError.missingConversationTarget(command.command)
+        }
+        guard case let .objective(targetObjectiveID) = target else {
+            throw ContractValidationError.invalidConversationTarget(command.command)
+        }
+        guard let payload = command.payload else {
+            throw ContractValidationError.missingCommandPayload(command.command)
+        }
+        guard case let .clarificationAnswer(submission) = payload else {
+            throw ContractValidationError.unexpectedCommandPayload(command.command)
+        }
+        guard submission.objectiveID == targetObjectiveID else {
+            throw ContractValidationError.conversationTargetMismatch
+        }
+        guard command.parameters.isEmpty else {
+            throw ContractValidationError.commandParametersNotAllowed(command.command)
+        }
+        guard envelope.hostIdentity == nil, envelope.hostPosition == nil else {
+            throw ContractValidationError.clientCommandCarriesHostState
+        }
+    }
+
+    private static func validateDeviceRevocation(
+        _ command: CommandRequest,
+        envelope: MessageEnvelope
+    ) throws {
+        guard let target = command.target else {
+            throw ContractValidationError.invalidDeviceTarget
+        }
+        guard case let .device(targetDeviceID) = target else {
+            throw ContractValidationError.invalidDeviceTarget
+        }
+        guard let payload = command.payload else {
+            throw ContractValidationError.missingCommandPayload(command.command)
+        }
+        guard case let .deviceRevocation(request) = payload else {
+            throw ContractValidationError.unexpectedCommandPayload(command.command)
+        }
+        guard request.deviceID.rawValue == targetDeviceID.rawValue else {
+            throw ContractValidationError.deviceTargetMismatch
+        }
+        guard command.parameters.isEmpty else {
+            throw ContractValidationError.commandParametersNotAllowed(command.command)
+        }
+        guard envelope.hostIdentity == nil, envelope.hostPosition == nil else {
+            throw ContractValidationError.clientCommandCarriesHostState
+        }
+    }
+
     private static func validateResponse(
         _ response: ResponsePayload,
         envelope: MessageEnvelope
@@ -265,6 +519,20 @@ public enum ContractValidator {
             case .contentAvailability:
                 // Availability and integrity are committed Host-reported facts about a content item.
                 try requireHostState(envelope)
+            case let .approvalHistory(history):
+                try requireHostState(envelope)
+                guard envelope.hostPosition == history.hostPosition else {
+                    throw ContractValidationError.hostPositionMismatch
+                }
+                try validateApprovalHistory(history)
+            case let .taskDetail(detail):
+                try requireHostState(envelope)
+                guard envelope.hostPosition == detail.hostPosition else {
+                    throw ContractValidationError.hostPositionMismatch
+                }
+                try validateTaskDetail(detail)
+            case .deviceList, .deviceDetail, .modelInventory:
+                try requireHostState(envelope)
             }
         case let .commandResult(result):
             // Command outcomes may be positionless when no committed position applies. If a position
@@ -280,6 +548,22 @@ public enum ContractValidator {
             }
             if let payload = result.result {
                 try validateJSONMetadata(payload)
+                try validateGenericApprovalResult(payload, status: result.status)
+            }
+            if case let .approvalDecision(decisionResult) = result.typedResult {
+                try validateApprovalDecisionResult(
+                    decisionResult,
+                    envelope: envelope,
+                    commandStatus: result.status,
+                    acceptedMessageID: result.acceptedMessageID
+                )
+            }
+            if case let .deviceRevocation(revocationResult) = result.typedResult {
+                guard revocationResult.isRevoked else {
+                    throw ContractValidationError.invalidDeviceRevocationResult(
+                        "a completed revocation result must confirm the revoked post-state"
+                    )
+                }
             }
         case let .synchronization(synchronization):
             switch synchronization {
@@ -329,6 +613,11 @@ public enum ContractValidator {
                 throw ContractValidationError.hostPositionMismatch
             }
         }
+        if case let .approvalDetails(details) = snapshot.payload {
+            for detail in details {
+                try validateApprovalDetail(detail)
+            }
+        }
     }
 
     private static func validateDeltaConsistency(_ delta: ProjectionDelta) throws {
@@ -340,6 +629,12 @@ public enum ContractValidator {
                 guard notice.hostPosition == delta.toPosition else {
                     throw ContractValidationError.hostPositionMismatch
                 }
+            }
+            if case let .approvalDetailUpserted(detail) = change {
+                guard detail.hostPosition == delta.toPosition else {
+                    throw ContractValidationError.approvalStatePositionMismatch
+                }
+                try validateApprovalDetail(detail)
             }
         }
     }
@@ -356,6 +651,19 @@ public enum ContractValidator {
                     throw ContractValidationError.hostPositionMismatch
                 }
             }
+            if case let .approvalDetailUpserted(detail) = change {
+                guard envelope.hostPosition == detail.hostPosition else {
+                    throw ContractValidationError.approvalStatePositionMismatch
+                }
+                try validateApprovalDetail(detail)
+            }
+        case let .approvalStateChanged(update):
+            guard envelope.hostPosition == update.hostPosition,
+                  update.detail.hostPosition == update.hostPosition else {
+                throw ContractValidationError.approvalStatePositionMismatch
+            }
+            try validateApprovalDetail(update.detail)
+            try validateStateChangeKind(update)
         case let .conversationMessageContent(content):
             guard envelope.hostPosition == content.hostPosition else {
                 throw ContractValidationError.conversationContentPositionMismatch
@@ -406,11 +714,37 @@ public enum ContractValidator {
         }
     }
 
+    private static func validateTaskDetail(_ detail: TaskDetail) throws {
+        guard detail.workItems.count <= Int(ContractLimits.maximumPageSize),
+              detail.artifacts.count <= Int(ContractLimits.maximumPageSize),
+              detail.clarificationRequests.count <= Int(ContractLimits.maximumPageSize) else {
+            throw ContractValidationError.pageLimitExceeded(
+                limit: UInt32(clamping: max(detail.workItems.count, detail.artifacts.count, detail.clarificationRequests.count)),
+                maximum: ContractLimits.maximumPageSize
+            )
+        }
+        for request in detail.clarificationRequests {
+            guard request.objectiveID == detail.objectiveID else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "clarification request objective mismatch"
+                )
+            }
+            if request.status == .answered {
+                guard request.response != nil, request.respondedAt != nil else {
+                    throw ContractValidationError.invalidApprovalRequestDetail(
+                        "answered clarification missing response evidence"
+                    )
+                }
+            }
+        }
+    }
+
     private static func projectionKind(for payload: ProjectionPayload) -> ProjectionKind {
         switch payload {
         case .tasks: return .tasks
         case .conversations: return .conversations
         case .approvals: return .approvals
+        case .approvalDetails: return .approvalDetails
         case .hostStatus: return .hostStatus
         case .channelStatus: return .channelStatus
         }
@@ -421,8 +755,263 @@ public enum ContractValidator {
         case .taskUpserted, .taskRemoved: return .tasks
         case .conversationMessageAppended, .conversationUpdated: return .conversations
         case .approvalAvailable: return .approvals
+        case .approvalDetailUpserted, .approvalDetailRemoved: return .approvalDetails
         case .hostConditionChanged: return .hostStatus
         case .channelConditionChanged: return .channelStatus
+        }
+    }
+
+    private static func validateApprovalDetail(_ detail: ApprovalRequestDetail) throws {
+        guard detail.binding.hasValidDigest() else {
+            throw ContractValidationError.invalidApprovalRequestDetail("binding digest mismatch")
+        }
+        guard detail.objectiveID == detail.binding.payload.objectiveID,
+              detail.operationID == detail.binding.payload.operationID else {
+            throw ContractValidationError.invalidApprovalRequestDetail(
+                "detail does not describe the bound operation"
+            )
+        }
+        guard detail.binding.payload.bindingVersion == .v1 else {
+            throw ContractValidationError.invalidApprovalRequestDetail("unsupported binding version")
+        }
+        try validateJSONMetadata(detail.binding.payload.action.normalizedParameters)
+        if let text = detail.operationDetail {
+            guard text.unicodeScalars.count <= ContractLimits.maximumApprovalDetailUnicodeScalars,
+                  text.utf8.count <= ContractLimits.maximumApprovalDetailUTF8Bytes else {
+                throw ContractValidationError.invalidApprovalRequestDetail("operation detail exceeds limits")
+            }
+        }
+        if let expiration = detail.expiresAt {
+            guard expiration > detail.createdAt else {
+                throw ContractValidationError.invalidApprovalRequestDetail("expiration precedes creation")
+            }
+        }
+        if let invalidation = detail.invalidatedAt {
+            guard invalidation >= detail.createdAt else {
+                throw ContractValidationError.invalidApprovalRequestDetail("invalidation precedes creation")
+            }
+        }
+        switch detail.status {
+        case .pending:
+            guard detail.decisionID == nil, detail.decidedAt == nil, detail.invalidatedAt == nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail("pending request has terminal fields")
+            }
+        case .approved, .rejected:
+            guard detail.decisionID != nil, detail.decidedAt != nil,
+                  let decidedAt = detail.decidedAt, decidedAt >= detail.createdAt else {
+                throw ContractValidationError.invalidApprovalRequestDetail("decided request lacks decision evidence")
+            }
+            guard detail.invalidatedAt == nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail("decided request is also invalidated")
+            }
+        case .expired:
+            guard detail.expiresAt != nil, detail.decisionID == nil, detail.decidedAt == nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail("expired request has decision evidence")
+            }
+        case .invalidated:
+            guard detail.invalidatedAt != nil, detail.decisionID == nil, detail.decidedAt == nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail("invalidated request has decision evidence")
+            }
+        case .consumed:
+            guard detail.decisionID != nil, detail.decidedAt != nil, detail.consumedAt != nil,
+                  detail.invalidatedAt == nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail("consumed request lacks consumption evidence")
+            }
+        }
+    }
+
+    private static func validateStateChangeKind(_ update: ApprovalStateUpdate) throws {
+        switch update.changeKind {
+        case .requestCreated:
+            guard update.detail.status == .pending else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "requestCreated change does not describe a pending request"
+                )
+            }
+        case .decisionCommitted:
+            guard update.detail.status == .approved || update.detail.status == .rejected else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "decisionCommitted change lacks terminal decision evidence"
+                )
+            }
+        case .invalidated:
+            guard update.detail.status == .invalidated, update.detail.invalidatedAt != nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "invalidated change lacks invalidation evidence"
+                )
+            }
+        case .expired:
+            guard update.detail.status == .expired, update.detail.expiresAt != nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "expired change lacks expiry evidence"
+                )
+            }
+        case .consumed:
+            guard update.detail.status == .consumed, update.detail.consumedAt != nil else {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "consumed change lacks consumption evidence"
+                )
+            }
+        }
+    }
+
+    /// A generic command result is never an authoritative approval. Closed approval-decision keys
+    /// belong only in the typed result; benign failure metadata remains valid.
+    private static let approvalAuthorityResultKeys: Set<String> = [
+        "approvalDecision", "approvalRequestID", "decisionID", "decision",
+        "committedAt", "updatedState", "observedBindingDigest", "typedResult"
+    ]
+
+    private static func validateGenericApprovalResult(
+        _ metadata: [String: JSONValue],
+        status: CommandStatus
+    ) throws {
+        guard status == .completed || status == .accepted else { return }
+        guard !metadata.keys.contains(where: { approvalAuthorityResultKeys.contains($0) }) else {
+            throw ContractValidationError.invalidApprovalDecisionResult(
+                "generic command result cannot carry approval authority"
+            )
+        }
+    }
+
+    /// Applied to both decision responses and history entries. A duplicate replay must retain the
+    /// original decision, terminal status, decision identity, and evidence; only `wasDuplicate` may
+    /// differ.
+    private static func validateApprovalCommit(
+        _ commit: ApprovalDecisionCommit,
+        expectedHostPosition: HostPosition? = nil,
+        maximumHostPosition: HostPosition? = nil
+    ) throws {
+        if let expectedHostPosition, commit.hostPosition != expectedHostPosition {
+            throw ContractValidationError.hostPositionMismatch
+        }
+        if let maximumHostPosition,
+           commit.hostPosition > maximumHostPosition || commit.updatedState.hostPosition > maximumHostPosition {
+            throw ContractValidationError.invalidApprovalDecisionResult("history commit is newer than history")
+        }
+        guard commit.updatedState.hostPosition == commit.hostPosition else {
+            throw ContractValidationError.invalidApprovalDecisionResult(
+                "commit position does not match updated state"
+            )
+        }
+        guard commit.updatedState.approvalRequestID == commit.approvalRequestID,
+              commit.updatedState.decisionID == commit.decisionID else {
+            throw ContractValidationError.invalidApprovalDecisionResult("updated state is not correlated")
+        }
+        guard commit.updatedState.status != .pending else {
+            throw ContractValidationError.invalidApprovalDecisionResult("committed request remains pending")
+        }
+        let terminalStatus: ApprovalLifecycleStatus
+        switch commit.decision {
+        case .approve: terminalStatus = .approved
+        case .reject: terminalStatus = .rejected
+        }
+        guard commit.updatedState.status == terminalStatus else {
+            throw ContractValidationError.invalidApprovalDecisionResult(
+                "committed decision contradicts updated state"
+            )
+        }
+        guard let decidedAt = commit.updatedState.decidedAt, decidedAt <= commit.committedAt else {
+            throw ContractValidationError.invalidApprovalDecisionResult(
+                "decision evidence postdates the commit"
+            )
+        }
+        try validateApprovalDetail(commit.updatedState)
+    }
+
+    private static func validateApprovalDecisionResult(
+        _ result: ApprovalDecisionResult,
+        envelope: MessageEnvelope,
+        commandStatus: CommandStatus,
+        acceptedMessageID: MessageID?
+    ) throws {
+        // The wire has no command-kind field, so a typed result cannot be tied to a specific
+        // submission purely by Contract. When a causation anchor is present it must agree with the
+        // accepted message; absence of both anchors remains legal for legacy peers.
+        if let causationID = envelope.causationID {
+            guard let acceptedMessageID else {
+                throw ContractValidationError.invalidApprovalDecisionResult(
+                    "causation requires an accepted message identifier"
+                )
+            }
+            guard acceptedMessageID.rawValue == causationID.rawValue else {
+                throw ContractValidationError.invalidApprovalDecisionResult(
+                    "accepted message does not match causation"
+                )
+            }
+        }
+        switch result {
+        case let .committed(commit):
+            guard commandStatus == .completed else {
+                throw ContractValidationError.invalidApprovalDecisionResult(
+                    "committed decision has a non-terminal command status"
+                )
+            }
+            try validateApprovalCommit(commit, expectedHostPosition: envelope.hostPosition)
+        case let .rejected(rejection):
+            guard commandStatus == .rejected else {
+                throw ContractValidationError.invalidApprovalDecisionResult(
+                    "rejected decision has a non-rejection command status"
+                )
+            }
+            guard rejection.approvalRequestID != nil else {
+                throw ContractValidationError.invalidApprovalDecisionResult(
+                    "rejection does not identify an approval request"
+                )
+            }
+            guard !rejection.code.isEmpty,
+                  rejection.code.count <= ContractLimits.maximumErrorCodeLength,
+                  !rejection.message.isEmpty else {
+                throw ContractValidationError.invalidApprovalDecisionResult("rejection text is invalid")
+            }
+            guard rejection.status != .committed, rejection.status != .duplicate else {
+                throw ContractValidationError.invalidApprovalDecisionResult("rejection status is not a failure")
+            }
+        }
+    }
+
+    private static func validateApprovalHistory(_ history: ApprovalHistory) throws {
+        guard history.entries.count <= Int(ContractLimits.maximumPageSize) else {
+            throw ContractValidationError.approvalHistoryResultLimitExceeded(
+                count: UInt32(clamping: history.entries.count),
+                maximum: ContractLimits.maximumPageSize
+            )
+        }
+        var previousPosition = HostPosition(0)
+        var previousRequestID: String?
+        var seenRequestIDs: Set<String> = []
+        for entry in history.entries {
+            try validateApprovalDetail(entry.detail)
+            guard entry.detail.hostPosition <= history.hostPosition else {
+                throw ContractValidationError.invalidApprovalRequestDetail("history entry is newer than history")
+            }
+            if entry.detail.hostPosition < previousPosition ||
+                (entry.detail.hostPosition == previousPosition &&
+                 previousRequestID.map { entry.detail.approvalRequestID.rawValue < $0 } == true) {
+                throw ContractValidationError.invalidApprovalRequestDetail(
+                    "history is not deterministically ordered"
+                )
+            }
+            guard seenRequestIDs.insert(entry.detail.approvalRequestID.rawValue).inserted else {
+                throw ContractValidationError.invalidApprovalRequestDetail("history repeats a request")
+            }
+            previousPosition = entry.detail.hostPosition
+            previousRequestID = entry.detail.approvalRequestID.rawValue
+            if let commit = entry.commit {
+                guard commit.approvalRequestID == entry.detail.approvalRequestID,
+                      commit.updatedState == entry.detail else {
+                    throw ContractValidationError.invalidApprovalDecisionResult(
+                        "history commit is not correlated with its detail"
+                    )
+                }
+                try validateApprovalCommit(commit, maximumHostPosition: history.hostPosition)
+            } else {
+                guard entry.detail.status != .approved, entry.detail.status != .rejected else {
+                    throw ContractValidationError.invalidApprovalDecisionResult(
+                        "decided history entry lacks a commit"
+                    )
+                }
+            }
         }
     }
 

@@ -6,7 +6,6 @@ public enum TransportSecurityLevel: String, Sendable {
 
 /// Contract-level expectations only. These constants describe what both applications must enforce
 /// at their transport and session boundaries; this package performs no networking or cryptography.
-///
 /// `ContractValidator` can check message shape, origin, binding presence, Host positioning, and
 /// idempotency presence. It cannot authenticate a peer, verify TLS, enroll a device, or authorize a
 /// command. Consumers must not treat these constants as evidence that transport security exists.

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "frameEncoding": [
+    { "channel": 7, "payloadHex": "68656c6c6f", "frameHex": "000000070000000568656c6c6f" },
+    { "channel": 0, "payloadHex": "7b2274797065223a22686561727462656174227d", "frameHex": "00000000000000147b2274797065223a22686561727462656174227d" }
+  ],
+  "controlJSON": [
+    {
+      "name": "register",
+      "json": "{\"hostID\":\"host-1\",\"hostToken\":\"aabb\",\"publicKey\":\"aGVsbG8=\",\"type\":\"register\",\"version\":1}"
+    },
+    {
+      "name": "open",
+      "json": "{\"capability\":\"v1.xx.yy\",\"deviceID\":\"device-1\",\"hostID\":\"host-1\",\"type\":\"open\",\"version\":1}"
+    },
+    {
+      "name": "error",
+      "json": "{\"code\":\"unauthorized\",\"message\":\"bad token\",\"type\":\"error\"}"
+    }
+  ],
+  "capability": {
+    "seedHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "publicKeyHex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "claims": { "v": 1, "hostID": "host-1", "deviceID": "device-1", "iat": 1735689600, "exp": 1893456000 },
+    "payloadJSON": "{\"deviceID\":\"device-1\",\"exp\":1893456000,\"hostID\":\"host-1\",\"iat\":1735689600,\"v\":1}",
+    "token": "v1.eyJkZXZpY2VJRCI6ImRldmljZS0xIiwiZXhwIjoxODkzNDU2MDAwLCJob3N0SUQiOiJob3N0LTEiLCJpYXQiOjE3MzU2ODk2MDAsInYiOjF9.CWUEJsClYGjhehfkooLjRZqzOLrtw682QtQwvS_Ok7RAIE8XpsGqyhIgk42c34HeXgKs4T-nwC7v65qLlB9xCw",
+    "validNowUnix": 1735689601,
+    "expiredNowUnix": 1893456001
+  }
+}

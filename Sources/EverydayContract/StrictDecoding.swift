@@ -37,7 +37,6 @@ public enum ContractDecodingError: Error, Equatable, LocalizedError {
 }
 
 /// Returns a keyed container after rejecting any field that is not part of the declared schema.
-///
 /// The Host and Client must not silently reinterpret an unknown field as authoritative. Rejecting
 /// unknown fields during decode makes additive changes explicit: a receiver must update its schema
 /// before it can accept a new field.

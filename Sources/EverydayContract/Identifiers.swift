@@ -26,6 +26,12 @@ public enum ContractLimits {
 
     /// Maximum UTF-8 bytes in one canonical objective statement.
     public static let maximumObjectiveStatementUTF8Bytes = 2_048
+
+    /// Maximum Unicode scalars in the optional owner-facing approval operation detail.
+    public static let maximumApprovalDetailUnicodeScalars = 2_048
+
+    /// Maximum UTF-8 bytes in the optional owner-facing approval operation detail.
+    public static let maximumApprovalDetailUTF8Bytes = 8_192
 }
 
 /// Marker protocol for Host-owned or session-owned identifiers carried in the shared contract.
@@ -67,6 +73,7 @@ public enum CorrelationIDKind: ContractIdentifierKind { public static let displa
 public enum CausationIDKind: ContractIdentifierKind { public static let displayName = "causation identifier" }
 public enum SessionIDKind: ContractIdentifierKind { public static let displayName = "session identifier" }
 public enum DeviceIDKind: ContractIdentifierKind { public static let displayName = "device identifier" }
+public enum RemoteDeviceIDKind: ContractIdentifierKind { public static let displayName = "remote device identifier" }
 public enum HostIdentityKind: ContractIdentifierKind { public static let displayName = "Host identity" }
 public enum IdempotencyKeyKind: ContractIdentifierKind { public static let displayName = "idempotency key" }
 public enum ApprovalRequestIDKind: ContractIdentifierKind { public static let displayName = "approval request identifier" }
@@ -76,12 +83,14 @@ public enum WorkItemIDKind: ContractIdentifierKind { public static let displayNa
 public enum ConversationIDKind: ContractIdentifierKind { public static let displayName = "conversation identifier" }
 public enum ConversationMessageIDKind: ContractIdentifierKind { public static let displayName = "conversation message identifier" }
 public enum ContentReferenceIDKind: ContractIdentifierKind { public static let displayName = "content reference identifier" }
+public enum ClarificationRequestIDKind: ContractIdentifierKind { public static let displayName = "clarification request identifier" }
 
 public typealias MessageID = ContractIdentifier<MessageIDKind>
 public typealias CorrelationID = ContractIdentifier<CorrelationIDKind>
 public typealias CausationID = ContractIdentifier<CausationIDKind>
 public typealias SessionID = ContractIdentifier<SessionIDKind>
 public typealias DeviceID = ContractIdentifier<DeviceIDKind>
+public typealias RemoteDeviceID = ContractIdentifier<RemoteDeviceIDKind>
 public typealias HostIdentity = ContractIdentifier<HostIdentityKind>
 public typealias IdempotencyKey = ContractIdentifier<IdempotencyKeyKind>
 public typealias ApprovalRequestID = ContractIdentifier<ApprovalRequestIDKind>
@@ -91,6 +100,7 @@ public typealias WorkItemID = ContractIdentifier<WorkItemIDKind>
 public typealias ConversationID = ContractIdentifier<ConversationIDKind>
 public typealias ConversationMessageID = ContractIdentifier<ConversationMessageIDKind>
 public typealias ContentReferenceID = ContractIdentifier<ContentReferenceIDKind>
+public typealias ClarificationRequestID = ContractIdentifier<ClarificationRequestIDKind>
 
 /// The Host-assigned committed position used to order projections and synchronize derived views.
 public struct HostPosition: Codable, Hashable, Comparable, Sendable, CustomStringConvertible {
@@ -180,7 +190,7 @@ public indirect enum JSONValue: Codable, Hashable, Sendable {
         } catch let error as ContractDecodingError {
             throw error
         } catch {
-            // The value is not an array; try an object next.
+            // The value is not a array; try an object next.
         }
 
         do {

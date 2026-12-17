@@ -93,18 +93,28 @@ struct ValidationTests {
 
     @Test("Unsupported protocol and schema versions are refused")
     func unsupportedVersions() throws {
+        let unsupportedV3 = SemanticVersion(major: 3, minor: 0, patch: 0)
         let wrongProtocol = try modifiedFixture("request-command", [
-            ("\"protocolVersion\": \"1.2.0\"", "\"protocolVersion\": \"2.0.0\"")
+            ("\"protocolVersion\": \"1.2.0\"", "\"protocolVersion\": \"3.0.0\"")
         ])
-        #expect(throws: ContractValidationError.unsupportedProtocolVersion(SemanticVersion.incrementMajor)) {
+        #expect(throws: ContractValidationError.unsupportedProtocolVersion(unsupportedV3)) {
             _ = try JSONContractCoder.decode(wrongProtocol)
         }
 
         let wrongSchema = try modifiedFixture("request-command", [
+            ("\"schemaVersion\": \"1.2.0\"", "\"schemaVersion\": \"3.0.0\"")
+        ])
+        #expect(throws: ContractValidationError.unsupportedSchemaVersion(unsupportedV3)) {
+            _ = try JSONContractCoder.decode(wrongSchema)
+        }
+
+        // V2 (2.0.0) is now the current profile and must be accepted.
+        let v2Protocol = try modifiedFixture("request-command", [
+            ("\"protocolVersion\": \"1.2.0\"", "\"protocolVersion\": \"2.0.0\""),
             ("\"schemaVersion\": \"1.2.0\"", "\"schemaVersion\": \"2.0.0\"")
         ])
-        #expect(throws: ContractValidationError.unsupportedSchemaVersion(SemanticVersion.incrementMajor)) {
-            _ = try JSONContractCoder.decode(wrongSchema)
+        #expect(throws: Never.self) {
+            _ = try JSONContractCoder.decode(v2Protocol)
         }
     }
 

@@ -14,7 +14,12 @@ struct FixtureTests {
             "error-stale",
             "sync-delta",
             "heartbeat",
-            "acknowledgement"
+            "acknowledgement",
+            "request-approval-decision",
+            "response-approval-decision",
+            "sync-approval-details",
+            "event-approval-state",
+            "response-approval-history"
         ]
 
         for name in names {
@@ -137,5 +142,58 @@ struct FixtureTests {
         #expect(acknowledgement.meaning == .transportReceipt)
         #expect(acknowledgement.meaning != .hostAcceptance)
         #expect(acknowledgement.meaning != .completionOutcome)
+    }
+
+    @Test("Approval fixtures carry typed decision, detail, state, and history values")
+    func approvalFixtures() throws {
+        let submission = try fixtureMessage("request-approval-decision")
+        #expect(submission.envelope.protocolVersion == .v1_3_0)
+        guard case let .request(.command(command)) = submission.payload,
+              case let .approvalDecisionSubmission(decision) = command.payload else {
+            Issue.record("Expected a typed approval decision submission")
+            return
+        }
+        #expect(command.target == ContractTarget.approval(decision.approvalRequestID))
+        #expect(decision.decision == .approve)
+
+        let commitMessage = try fixtureMessage("response-approval-decision")
+        guard case let .response(.commandResult(result)) = commitMessage.payload else {
+            Issue.record("Expected a command result")
+            return
+        }
+        guard case let .approvalDecision(.committed(commit))? = result.typedResult else {
+            Issue.record("Expected a committed approval decision result")
+            return
+        }
+        #expect(commit.wasDuplicate == false)
+        #expect(commit.updatedState.status == .approved)
+
+        let snapshotMessage = try fixtureMessage("sync-approval-details")
+        guard case let .response(.synchronization(.snapshot(snapshot))) = snapshotMessage.payload else {
+            Issue.record("Expected a synchronization snapshot")
+            return
+        }
+        guard case let .approvalDetails(details) = snapshot.payload else {
+            Issue.record("Expected an approval detail snapshot")
+            return
+        }
+        #expect(details.count == 1)
+        #expect(details.first?.binding.hasValidDigest() == true)
+
+        let eventMessage = try fixtureMessage("event-approval-state")
+        guard case let .event(.approvalStateChanged(update)) = eventMessage.payload else {
+            Issue.record("Expected an approval state event")
+            return
+        }
+        #expect(update.changeKind == .decisionCommitted)
+        #expect(update.detail.status == .rejected)
+
+        let historyMessage = try fixtureMessage("response-approval-history")
+        guard case let .response(.queryResult(.approvalHistory(history))) = historyMessage.payload else {
+            Issue.record("Expected an approval history result")
+            return
+        }
+        #expect(history.entries.count == 1)
+        #expect(history.entries.first?.commit?.decision == .approve)
     }
 }

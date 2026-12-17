@@ -5,6 +5,14 @@ public enum MessageOrigin: String, Codable, Sendable {
     case host
 }
 
+/// Describes how a Contract message traversed between Host and Client.
+/// `.local` = same-machine Unix-domain socket connection.
+/// `.remote` = network connection (TCP/TLS).
+public enum ConnectionMode: String, Codable, Sendable {
+    case local
+    case remote
+}
+
 public enum PayloadKind: String, Codable, CaseIterable, Sendable {
     case request
     case response
@@ -24,6 +32,8 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
     public let deviceID: DeviceID?
     public let hostIdentity: HostIdentity?
     public let hostPosition: HostPosition?
+    public let connectionMode: ConnectionMode
+    public let remoteDeviceID: RemoteDeviceID?
     public let protocolVersion: SemanticVersion
     public let schemaVersion: SemanticVersion
     public let payloadKind: PayloadKind
@@ -38,6 +48,8 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
         deviceID: DeviceID? = nil,
         hostIdentity: HostIdentity? = nil,
         hostPosition: HostPosition? = nil,
+        connectionMode: ConnectionMode = .local,
+        remoteDeviceID: RemoteDeviceID? = nil,
         protocolVersion: SemanticVersion = ContractProfiles.current.protocolVersion,
         schemaVersion: SemanticVersion = ContractProfiles.current.schemaVersion,
         payloadKind: PayloadKind,
@@ -51,6 +63,8 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
         self.deviceID = deviceID
         self.hostIdentity = hostIdentity
         self.hostPosition = hostPosition
+        self.connectionMode = connectionMode
+        self.remoteDeviceID = remoteDeviceID
         self.protocolVersion = protocolVersion
         self.schemaVersion = schemaVersion
         self.payloadKind = payloadKind
@@ -66,6 +80,8 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
         case deviceID
         case hostIdentity
         case hostPosition
+        case connectionMode
+        case remoteDeviceID
         case protocolVersion
         case schemaVersion
         case payloadKind
@@ -83,6 +99,8 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
             deviceID: try container.decodeIfPresent(DeviceID.self, forKey: .deviceID),
             hostIdentity: try container.decodeIfPresent(HostIdentity.self, forKey: .hostIdentity),
             hostPosition: try container.decodeIfPresent(HostPosition.self, forKey: .hostPosition),
+            connectionMode: try container.decodeIfPresent(ConnectionMode.self, forKey: .connectionMode) ?? .local,
+            remoteDeviceID: try container.decodeIfPresent(RemoteDeviceID.self, forKey: .remoteDeviceID),
             protocolVersion: try container.decode(SemanticVersion.self, forKey: .protocolVersion),
             schemaVersion: try container.decode(SemanticVersion.self, forKey: .schemaVersion),
             payloadKind: try container.decode(PayloadKind.self, forKey: .payloadKind),
@@ -100,6 +118,10 @@ public struct MessageEnvelope: Codable, Hashable, Sendable {
         try container.encodeIfPresent(deviceID, forKey: .deviceID)
         try container.encodeIfPresent(hostIdentity, forKey: .hostIdentity)
         try container.encodeIfPresent(hostPosition, forKey: .hostPosition)
+        if connectionMode != .local {
+            try container.encode(connectionMode, forKey: .connectionMode)
+        }
+        try container.encodeIfPresent(remoteDeviceID, forKey: .remoteDeviceID)
         try container.encode(protocolVersion, forKey: .protocolVersion)
         try container.encode(schemaVersion, forKey: .schemaVersion)
         try container.encode(payloadKind, forKey: .payloadKind)
